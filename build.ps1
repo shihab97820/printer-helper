@@ -6,8 +6,13 @@ $ver = (Select-String -Path ph\__init__.py -Pattern '__version__\s*=\s*"([^"]+)"
 Write-Host "Building Printer Helper $ver"
 
 function Get-Py($tag) {
-    $exe = & py "-$tag" -c "import sys; print(sys.executable)" 2>$null
-    if ($LASTEXITCODE -eq 0 -and $exe) { return $exe.Trim() }
+    foreach ($a in @("-V:$tag", "-$tag")) {
+        $exe = & py $a -c "import sys; print(sys.executable)" 2>$null
+        if ($LASTEXITCODE -eq 0 -and $exe) { return "$exe".Trim() }
+    }
+    $dir = if ($tag -like "*-32") { "Python312-32" } else { "Python312" }
+    $p = "$env:LOCALAPPDATA\Programs\Python\$dir\python.exe"
+    if (Test-Path $p) { return $p }
     return $null
 }
 
@@ -29,9 +34,10 @@ function Build-Arch($arch, $tag, $wingetArch) {
 }
 
 if (!(Test-Path assets\printer.ico)) { python tools\make_icon.py }
-Build-Arch "x64" "3.12-64" "x64"
+Build-Arch "x64" "3.12" "x64"
 Build-Arch "x86" "3.12-32" "x86"
 
+$env:PATH = "$env:LOCALAPPDATA\Programs\Inno Setup 6;$env:PATH"
 $iscc = @("${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe", "$env:ProgramFiles\Inno Setup 6\ISCC.exe",
           "$env:LOCALAPPDATA\Programs\Inno Setup 6\ISCC.exe") | Where-Object { Test-Path $_ } | Select-Object -First 1
 if (!$iscc) { throw "Inno Setup 6 not found. Install it: winget install JRSoftware.InnoSetup" }

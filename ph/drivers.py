@@ -135,6 +135,15 @@ def inf_driver_name(path, hwids, network=False, model=""):
     return None
 
 
+def fits_arch(inf):
+    """True if the INF supports this Windows (64-bit: NTamd64, 32-bit: NTx86 or undecorated)."""
+    low = read_text(inf).lower()
+    is64 = os.environ.get("PROCESSOR_ARCHITEW6432", os.environ.get("PROCESSOR_ARCHITECTURE", "")).upper() in ("AMD64", "ARM64")
+    if is64:
+        return "ntamd64" in low
+    return "ntx86" in low or "ntamd64" not in low
+
+
 def search_infs(paths, dev):
     for inf in paths:
         name = inf_driver_name(inf, dev.hwids, bool(dev.ip), dev.model)
@@ -251,7 +260,7 @@ def catalog_search(queries):
         except requests.RequestException as e:
             log.warning("Catalog search failed: %s", e)
             continue
-        for m in re.finditer(r'<a[^>]*id="([0-9a-fA-F-]{36})_link"[^>]*>(.*?)</a>', r.text, re.S):
+        for m in re.finditer(r'<a[^>]*id=["\']([0-9a-fA-F-]{36})_link["\'][^>]*>(.*?)</a>', r.text, re.S):
             title = html.unescape(re.sub(r"\s+", " ", re.sub("<[^>]+>", "", m.group(2)))).strip()
             if m.group(1) not in [f[0] for f in found]:
                 found.append((m.group(1), title))
@@ -281,8 +290,9 @@ def from_catalog(dev, step):
                 extract(pkg, dest)
                 shutil.rmtree(tmp, ignore_errors=True)
                 name, inf = search_infs(_walk_infs(dest), dev)
-                if name:
+                if name and fits_arch(inf):
                     return DriverInfo(name, SRC_CATALOG, inf, title)
+                log.info("Catalog item %s skipped (no match for this PC / CPU type)", title)
                 shutil.rmtree(dest, ignore_errors=True)
         except PHError:
             raise
