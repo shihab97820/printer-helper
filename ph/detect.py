@@ -28,6 +28,10 @@ class Device:
     error_code: int = 0
     brand: str = ""
     model: str = ""
+    ip: str = ""          # network printers only
+    ports: tuple = ()
+    share: str = ""       # shared by another PC running Printer Helper
+    host: str = ""
 
     @property
     def has_driver(self):

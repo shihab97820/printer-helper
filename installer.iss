@@ -14,7 +14,7 @@ DisableDirPage=yes
 DisableProgramGroupPage=yes
 DisableReadyPage=yes
 PrivilegesRequired=admin
-ArchitecturesAllowed=x64compatible
+ArchitecturesAllowed=x86compatible x64compatible
 ArchitecturesInstallIn64BitMode=x64compatible
 OutputDir=dist
 OutputBaseFilename=PrinterHelper-Setup
@@ -29,12 +29,20 @@ WizardStyle=modern
 MinVersion=10.0
 
 [Files]
-Source: "dist\PrinterHelper\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs createallsubdirs
+; one installer: 64-bit build on 64-bit Windows, 32-bit build on 32-bit Windows
+Source: "dist\x64\PrinterHelper\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs createallsubdirs; Check: Is64BitInstallMode
+Source: "dist\x86\PrinterHelper\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs createallsubdirs; Check: not Is64BitInstallMode
+; "drivers" folder next to the setup (e.g. pendrive backup) is copied in automatically
+Source: "{src}\drivers\*"; DestDir: "{app}\drivers"; Flags: external recursesubdirs createallsubdirs skipifsourcedoesntexist onlyifdoesntexist uninsneveruninstall
 Source: "sources.json"; DestDir: "{app}"; Flags: onlyifdoesntexist uninsneveruninstall
 
 [Dirs]
 Name: "{app}\drivers"; Permissions: users-modify; Flags: uninsneveruninstall
 Name: "{commonappdata}\PrinterHelper"; Permissions: users-modify; Flags: uninsneveruninstall
+
+[Registry]
+; remembered so "Backup Drivers" can write next to the setup file
+Root: HKLM; Subkey: "Software\PrinterHelper"; ValueType: string; ValueName: "SetupDir"; ValueData: "{src}"; Flags: uninsdeletekey; Check: not WizardSilent
 
 [Icons]
 Name: "{autoprograms}\Printer Helper"; Filename: "{app}\PrinterHelper.exe"

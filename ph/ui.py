@@ -10,9 +10,9 @@ from PIL import Image, ImageTk
 from .config import APP_NAME, ICON_FILE, log
 from . import config
 
-FONT = ("Segoe UI", 9)
-BOLD = ("Segoe UI", 11, "bold")
-BOLD9 = ("Segoe UI", 9, "bold")
+FONT = ("Nirmala UI", 10)  # Nirmala UI has Bangla glyphs (Windows 8+)
+BOLD = ("Nirmala UI", 12, "bold")
+BOLD9 = ("Nirmala UI", 10, "bold")
 
 
 def open_log():
@@ -118,11 +118,43 @@ class UI:
 
     def error(self, reason, next_step, retry=None, url=None):
         import webbrowser
-        buttons = [("Retry", retry, True)] if retry else []
+        buttons = [("আবার চেষ্টা", retry, True)] if retry else []
         if url:
-            buttons.append(("Open Website", lambda: webbrowser.open(url), False))
-        buttons += [("View Log", open_log, False), ("Close", None, True)]
-        self.dialog(f"{APP_NAME} - Problem", reason, "What to do: " + next_step, buttons, error=True)
+            buttons.append(("ওয়েবসাইট খুলুন", lambda: webbrowser.open(url), False))
+        buttons += [("লগ দেখুন", open_log, False), ("বন্ধ করুন", None, True)]
+        self.dialog(f"{APP_NAME} - সমস্যা", reason, "কী করবেন: " + next_step, buttons, error=True)
+
+    def choose(self, title, heading, items, ok_label, on_ok, multi=False, body=""):
+        """List dialog. items: [(label, value, checked)]. on_ok(list_of_values) for multi, on_ok(value) otherwise."""
+        w = self.window(title)
+        if self.img:
+            tk.Label(w, image=self.img).grid(row=0, column=0, rowspan=3, sticky="n", padx=(0, 14))
+        tk.Label(w, text=heading, font=BOLD, justify="left", wraplength=460).grid(row=0, column=1, sticky="w")
+        if body:
+            tk.Label(w, text=body, font=FONT, justify="left", wraplength=460).grid(row=1, column=1, sticky="w", pady=(4, 0))
+        box = tk.Frame(w)
+        box.grid(row=2, column=1, sticky="w", pady=(10, 14))
+        vars_ = []
+        single = tk.IntVar(value=0)
+        for i, (label, value, checked) in enumerate(items):
+            if multi:
+                v = tk.BooleanVar(value=checked)
+                ttk.Checkbutton(box, text=label, variable=v).pack(anchor="w", pady=1)
+                vars_.append((v, value))
+            else:
+                ttk.Radiobutton(box, text=label, variable=single, value=i).pack(anchor="w", pady=1)
+
+        def ok():
+            w.destroy()
+            if multi:
+                on_ok([val for v, val in vars_ if v.get()])
+            else:
+                on_ok(items[single.get()][1])
+        bf = tk.Frame(w)
+        bf.grid(row=3, column=0, columnspan=2, sticky="e")
+        ttk.Button(bf, text=ok_label, command=ok).pack(side="left", padx=4)
+        ttk.Button(bf, text="বাতিল", command=w.destroy).pack(side="left", padx=4)
+        self.center(w)
 
     def notify(self, title, text, buttons=(), timeout=15000):
         """Small toast in the bottom-right corner. buttons: (label, callback)."""
@@ -191,7 +223,7 @@ class Progress:
     def finish(self):
         def f():
             if self.w.winfo_exists():
-                self._step(len(self.steps), "Done.")
+                self._step(len(self.steps), "সম্পন্ন।")
                 self.bar["value"] = len(self.steps)
                 self.w.after(1200, self.w.destroy)
         self.ui.call(f)

@@ -18,8 +18,9 @@ from . import detect
 from .config import DRIVERS_DIR, SOURCES_FILE, PHError, log
 from .shell import ps, q, run
 
-SRC_STORE = "Windows driver store"
-SRC_SAVED = "Saved"
+SRC_STORE = "Windows ড্রাইভার স্টোর"
+SRC_SAVED = "সংরক্ষিত ড্রাইভার (Saved)"
+SRC_IPP = "Windows (IPP Class Driver)"
 SRC_WU = "Windows Update"
 SRC_CATALOG = "Windows Update (Microsoft Update Catalog)"
 CATALOG = "https://www.catalog.update.microsoft.com"
@@ -28,8 +29,8 @@ WINDIR = os.environ.get("SystemRoot", r"C:\Windows")
 VENDOR_DOMAINS = {"Canon": "canon.com", "HP": "hp.com", "Brother": "brother.com", "Epson": "epson.com",
                   "Samsung": "samsung.com", "Xerox": "xerox.com", "Kyocera": "kyoceradocumentsolutions.com",
                   "Ricoh": "ricoh.com", "Lexmark": "lexmark.com", "Pantum": "pantum.com"}
-NO_NET = ("No internet connection.", "Connect this PC to the internet and click Retry. "
-          "Or copy the driver into the Driver Folder (tray menu) and click Retry.")
+NO_NET = ("ইন্টারনেট সংযোগ নেই।", "PC-তে ইন্টারনেট সংযোগ দিয়ে 'আবার চেষ্টা' চাপুন। "
+          "অথবা ড্রাইভারটি Driver Folder-এ (ট্রে মেনু) কপি করে 'আবার চেষ্টা' চাপুন।")
 
 
 @dataclass
@@ -54,6 +55,10 @@ def vendor_url(dev):
     dom = VENDOR_DOMAINS.get(dev.brand)
     query = f"{dev.model} driver Windows 11 64-bit" + (f" site:{dom}" if dom else "")
     return "https://www.google.com/search?q=" + quote(query)
+
+
+def vendor_label(dev):
+    return f"{dev.brand or 'প্রস্তুতকারকের'} ওয়েবসাইট"
 
 
 def online():
@@ -93,7 +98,7 @@ def _keys(hwids, fuzzy):
     return keys
 
 
-def inf_driver_name(path, hwids):
+def inf_driver_name(path, hwids, network=False, model=""):
     """Return the printer driver name in this INF that matches the hardware IDs, else None."""
     text = read_text(path)
     if not re.search(r"^\s*class\s*=\s*\"?printer", text, re.I | re.M):
@@ -106,7 +111,8 @@ def inf_driver_name(path, hwids):
         elif sec.startswith("[strings") and "=" in s:
             k, v = s.split("=", 1)
             strings.setdefault(k.strip().lower(), v.split(";")[0].strip().strip('"'))
-    for fuzzy in (False, True):
+    mnorm = re.sub(r"[^a-z0-9]", "", model.lower()) if network else ""
+    for fuzzy in ((False,) if network else (False, True)):
         keys = _keys(hwids, fuzzy)
         sec = ""
         for line in text.splitlines():
@@ -117,19 +123,21 @@ def inf_driver_name(path, hwids):
             if "=" not in s or s.startswith(";") or sec.startswith("[strings"):
                 continue
             low = s.lower()
+            left = s.split("=", 1)[0].strip()
+            m = re.fullmatch(r"%([^%]+)%", left)
+            name = (strings.get(m.group(1).lower(), "") if m else left).strip().strip('"').strip()
+            if not name:
+                continue
             if any(k in low for k in keys):
-                left = s.split("=", 1)[0].strip()
-                m = re.fullmatch(r"%([^%]+)%", left)
-                name = strings.get(m.group(1).lower(), "") if m else left
-                name = name.strip().strip('"').strip()
-                if name:
-                    return name
+                return name
+            if len(mnorm) >= 6 and "\\" in s and re.sub(r"[^a-z0-9]", "", name.lower()) == mnorm:
+                return name
     return None
 
 
-def search_infs(paths, hwids):
+def search_infs(paths, dev):
     for inf in paths:
-        name = inf_driver_name(inf, hwids)
+        name = inf_driver_name(inf, dev.hwids, bool(dev.ip), dev.model)
         if name:
             log.info("Driver match: %s in %s", name, inf)
             return name, inf
@@ -148,7 +156,7 @@ def _walk_infs(root):
 def find_in_store(dev):
     paths = glob.glob(os.path.join(WINDIR, "INF", "oem*.inf")) + \
         glob.glob(os.path.join(WINDIR, "System32", "DriverStore", "FileRepository", "*", "*.inf"))
-    name, inf = search_infs(paths, dev.hwids)
+    name, inf = search_infs(paths, dev)
     return DriverInfo(name, SRC_STORE, inf) if name else None
 
 
@@ -165,7 +173,7 @@ def find_in_library(dev, extract_packages=True):
                     extract(p, dest)
     for root in (own, DRIVERS_DIR):
         if os.path.isdir(root):
-            name, inf = search_infs(_walk_infs(root), dev.hwids)
+            name, inf = search_infs(_walk_infs(root), dev)
             if name:
                 return DriverInfo(name, SRC_SAVED, inf)
     return None
@@ -183,7 +191,7 @@ def device_inf(device_id):
 
 
 def _info_from_device(dev, source):
-    inf = device_inf(dev.device_id)
+    inf = device_inf(dev.device_id) if dev.device_id else None
     if not inf:
         return None
     name = inf_driver_name(inf, dev.hwids) or dev.model
@@ -191,7 +199,7 @@ def _info_from_device(dev, source):
 
 
 def windows_update(dev, step):
-    step("Asking Windows to scan for the driver...")
+    step("Windows-কে ড্রাইভার খুঁজতে বলা হচ্ছে...")
     run(["pnputil.exe", "/scan-devices"], 180)
     time.sleep(5)
     d = detect.get_device(dev.device_id)
@@ -199,7 +207,7 @@ def windows_update(dev, step):
         info = _info_from_device(dev, SRC_WU)
         if info:
             return info
-    step("Searching Windows Update (this can take a few minutes)...")
+    step("Windows Update-এ খোঁজা হচ্ছে (কয়েক মিনিট লাগতে পারে)...")
     ids = ",".join(q(h.lower()) for h in dev.hwids)
     script = f"""
 $ids = @({ids})
@@ -226,24 +234,29 @@ $i = $s.CreateUpdateInstaller(); $i.Updates = $c; $res = $i.Install()
 
 # ---------- c) Microsoft Update Catalog ----------
 
-def catalog_search(hwids):
+def catalog_queries(dev):
+    if dev.ip:
+        return [dev.model]
+    return [x for h in dev.hwids[:2] for x in (h, h.split("\\", 1)[-1])]
+
+
+def catalog_search(queries):
     seen, found = set(), []
-    for h in hwids[:2]:
-        for query in (h, h.split("\\", 1)[-1]):
-            if query in seen:
-                continue
-            seen.add(query)
-            try:
-                r = requests.get(CATALOG + "/Search.aspx", params={"q": query}, headers=UA, timeout=25)
-            except requests.RequestException as e:
-                log.warning("Catalog search failed: %s", e)
-                continue
-            for m in re.finditer(r'<a[^>]*id="([0-9a-fA-F-]{36})_link"[^>]*>(.*?)</a>', r.text, re.S):
-                title = html.unescape(re.sub(r"\s+", " ", re.sub("<[^>]+>", "", m.group(2)))).strip()
-                if m.group(1) not in [f[0] for f in found]:
-                    found.append((m.group(1), title))
-            if found:
-                return found
+    for query in queries:
+        if query in seen:
+            continue
+        seen.add(query)
+        try:
+            r = requests.get(CATALOG + "/Search.aspx", params={"q": query}, headers=UA, timeout=25)
+        except requests.RequestException as e:
+            log.warning("Catalog search failed: %s", e)
+            continue
+        for m in re.finditer(r'<a[^>]*id="([0-9a-fA-F-]{36})_link"[^>]*>(.*?)</a>', r.text, re.S):
+            title = html.unescape(re.sub(r"\s+", " ", re.sub("<[^>]+>", "", m.group(2)))).strip()
+            if m.group(1) not in [f[0] for f in found]:
+                found.append((m.group(1), title))
+        if found:
+            return found
     return found
 
 
@@ -256,18 +269,18 @@ def catalog_urls(uid):
 
 
 def from_catalog(dev, step):
-    step("Searching Microsoft Update Catalog...")
-    results = catalog_search(dev.hwids)
+    step("Microsoft Update Catalog-এ খোঁজা হচ্ছে...")
+    results = catalog_search(catalog_queries(dev))
     for uid, title in results[:4]:
         try:
             for url in catalog_urls(uid):
-                step(f"Downloading {title}...")
+                step(f"ডাউনলোড হচ্ছে: {title}...")
                 tmp = tempfile.mkdtemp(prefix="ph_")
                 pkg = download(url, tmp, step)
                 dest = os.path.join(lib_dir(dev), "catalog_" + uid[:8])
                 extract(pkg, dest)
                 shutil.rmtree(tmp, ignore_errors=True)
-                name, inf = search_infs(_walk_infs(dest), dev.hwids)
+                name, inf = search_infs(_walk_infs(dest), dev)
                 if name:
                     return DriverInfo(name, SRC_CATALOG, inf, title)
                 shutil.rmtree(dest, ignore_errors=True)
@@ -294,7 +307,7 @@ def from_vendor(dev, step):
     if not url:
         tmpl = (src.get("vendor_pages") or {}).get(dev.brand)
         if tmpl:
-            step(f"Searching the {dev.brand} website...")
+            step(f"{dev.brand} ওয়েবসাইটে খোঁজা হচ্ছে...")
             try:
                 page = requests.get(tmpl.replace("{model}", quote(dev.model)), headers=UA, timeout=25).text
                 token = re.sub(r"[^a-z0-9]", "", dev.model.split(" ", 1)[-1].lower())[:8]
@@ -304,22 +317,22 @@ def from_vendor(dev, step):
                 log.warning("Vendor page failed: %s", e)
     if not url:
         return None
-    step(f"Downloading from the {dev.brand or 'manufacturer'} website...")
+    step(f"{vendor_label(dev)} থেকে ডাউনলোড হচ্ছে...")
     os.makedirs(lib_dir(dev), exist_ok=True)
     pkg = download(url, lib_dir(dev), step)
     dest = os.path.join(lib_dir(dev), os.path.splitext(os.path.basename(pkg))[0] + "_extracted")
     extract(pkg, dest)
-    name, inf = search_infs(_walk_infs(dest), dev.hwids)
+    name, inf = search_infs(_walk_infs(dest), dev)
     if name:
-        return DriverInfo(name, f"{dev.brand or 'Manufacturer'} website", inf)
-    if pkg.lower().endswith(".exe"):
-        step("Running the manufacturer installer silently...")
+        return DriverInfo(name, vendor_label(dev), inf)
+    if pkg.lower().endswith(".exe") and dev.device_id:
+        step("প্রস্তুতকারকের ইনস্টলার চুপচাপ চালানো হচ্ছে...")
         for flags in (["/S"], ["/s"], ["/quiet", "/norestart"]):
             rc, _ = run([pkg] + flags, 900)
             time.sleep(5)
             d = detect.get_device(dev.device_id)
             if d and d.has_driver:
-                return _info_from_device(dev, f"{dev.brand or 'Manufacturer'} website")
+                return _info_from_device(dev, vendor_label(dev))
     return None
 
 
@@ -339,10 +352,10 @@ def download(url, dest_dir, step=None):
                     f.write(chunk)
                     done += len(chunk)
                     if step and total:
-                        step(f"Downloading {fname}: {done * 100 // total}%")
+                        step(f"ডাউনলোড: {fname} {done * 100 // total}%")
     except requests.RequestException as e:
         log.error("Download failed: %s", e)
-        raise PHError("Driver download failed.", "Check the internet connection and click Retry.")
+        raise PHError("ড্রাইভার ডাউনলোড হয়নি।", "ইন্টারনেট সংযোগ দেখে 'আবার চেষ্টা' চাপুন।")
     return path
 
 
@@ -391,7 +404,7 @@ def preview(dev):
     if not online():
         return None, False
     try:
-        res = catalog_search(dev.hwids)
+        res = catalog_search(catalog_queries(dev))
         if res:
             return DriverInfo(res[0][1], SRC_WU), True
     except Exception as e:
@@ -401,22 +414,26 @@ def preview(dev):
 
 def acquire(dev, step):
     """Find a driver in order: store, saved library, Windows Update, Catalog, manufacturer."""
-    step("Checking the Windows driver store...")
+    step("Windows ড্রাইভার স্টোরে খোঁজা হচ্ছে...")
     info = find_in_store(dev)
     if info:
         return info
-    step("Checking saved drivers...")
+    step("সংরক্ষিত ড্রাইভারে খোঁজা হচ্ছে...")
     info = find_in_library(dev)
     if info:
         return info
+    ipp = DriverInfo("Microsoft IPP Class Driver", SRC_IPP) if dev.ip and 631 in dev.ports else None
     if not online():
-        raise PHError("Driver not found. " + NO_NET[0], NO_NET[1], vendor_url(dev))
-    info = windows_update(dev, step) or from_catalog(dev, step) or from_vendor(dev, step)
+        if ipp:
+            return ipp
+        raise PHError("ড্রাইভার পাওয়া যায়নি। " + NO_NET[0], NO_NET[1], vendor_url(dev))
+    wu = None if dev.ip else windows_update(dev, step)
+    info = wu or from_catalog(dev, step) or from_vendor(dev, step) or ipp
     if info:
         return info
-    raise PHError(f"Driver not found for {dev.model}.",
-                  f"Click 'Open Website' to download the driver from the {dev.brand or 'manufacturer'} website, "
-                  "save it in the Driver Folder (tray menu) and click Retry.", vendor_url(dev))
+    raise PHError(f"{dev.model} এর ড্রাইভার পাওয়া যায়নি।",
+                  f"'ওয়েবসাইট খুলুন' চেপে {vendor_label(dev)} থেকে ড্রাইভার ডাউনলোড করুন, "
+                  "Driver Folder-এ (ট্রে মেনু) রাখুন, তারপর 'আবার চেষ্টা' চাপুন।", vendor_url(dev))
 
 
 def installed_print_drivers():
@@ -432,14 +449,14 @@ def install(info):
     if info.inf and not info.inf.lower().startswith(staged):
         rc, out = run(["pnputil.exe", "/add-driver", info.inf, "/install"], 600)
         if rc not in (0, 259, 3010) and "added" not in out.lower():
-            raise PHError(f"Driver install failed (pnputil code {rc}).",
-                          "The driver may not fit this Windows version (64-bit needed). Click Retry or View Log.")
+            raise PHError(f"ড্রাইভার ইনস্টল হয়নি (pnputil কোড {rc})।",
+                          "ড্রাইভারটি হয়তো এই Windows (৬৪/৩২-বিট) এর জন্য নয়। 'আবার চেষ্টা' বা 'লগ দেখুন' চাপুন।")
     rc, out = ps(f"Add-PrinterDriver -Name {q(info.name)}", 300)
     if rc != 0 and info.inf:
         rc, out = ps(f"Add-PrinterDriver -Name {q(info.name)} -InfPath {q(info.inf)}", 300)
     if rc != 0:
-        raise PHError(f"Could not add the printer driver '{info.name}'.",
-                      "Click Retry. If it still fails, restart the PC and try again.")
+        raise PHError(f"প্রিন্টার ড্রাইভার '{info.name}' যোগ করা যায়নি।",
+                      "'আবার চেষ্টা' চাপুন। তবুও না হলে PC রিস্টার্ট করে আবার চেষ্টা করুন।")
     log.info("Print driver installed: %s", info.name)
 
 

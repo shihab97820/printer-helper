@@ -8,7 +8,7 @@ from .config import PHError, log
 from .shell import ps, q
 
 SPOOL = os.path.join(os.environ.get("SystemRoot", r"C:\Windows"), "System32", "spool", "PRINTERS")
-STEPS = ["Restart Print Spooler", "Clear stuck print jobs", "Set printer online", "Check printer port"]
+STEPS = ["প্রিন্ট স্পুলার রিস্টার্ট", "আটকে থাকা প্রিন্ট মুছে ফেলা", "প্রিন্টার অনলাইন করা", "প্রিন্টার পোর্ট পরীক্ষা"]
 
 
 def is_offline(p):
@@ -24,11 +24,11 @@ def port_connected(p):
 
 def fix(name, step=lambda i, t="": None):
     log.info("Fixing printer: %s", name)
-    step(0, "Stopping and starting the Print Spooler service...")
+    step(0, "প্রিন্ট স্পুলার সার্ভিস বন্ধ করে আবার চালু করা হচ্ছে...")
     rc, out = ps("Stop-Service Spooler -Force", 90)
     if rc != 0:
-        raise PHError("Could not stop the Print Spooler service.", "Restart the PC, then click Retry.")
-    step(1, "Deleting stuck print jobs...")
+        raise PHError("প্রিন্ট স্পুলার সার্ভিস বন্ধ করা যায়নি।", "PC রিস্টার্ট করে 'আবার চেষ্টা' চাপুন।")
+    step(1, "আটকে থাকা প্রিন্ট মুছে ফেলা হচ্ছে...")
     for f in glob.glob(os.path.join(SPOOL, "*")):
         try:
             os.remove(f)
@@ -36,29 +36,29 @@ def fix(name, step=lambda i, t="": None):
             log.warning("Could not delete %s: %s", f, e)
     rc, out = ps("Start-Service Spooler", 90)
     if rc != 0:
-        raise PHError("The Print Spooler service did not start.", "Restart the PC, then click Retry.")
+        raise PHError("প্রিন্ট স্পুলার সার্ভিস চালু হয়নি।", "PC রিস্টার্ট করে 'আবার চেষ্টা' চাপুন।")
     time.sleep(3)
     if not name:
         log.info("Spooler restarted (no default printer).")
         return
-    step(2, f"Setting '{name}' online...")
+    step(2, f"'{name}' অনলাইন করা হচ্ছে...")
     ps("Get-CimInstance Win32_Printer | Where-Object { $_.Name -eq " + q(name) +
        " } | Set-CimInstance -Property @{WorkOffline=$false}", 60)
-    step(3, "Checking the printer port...")
+    step(3, "প্রিন্টার পোর্ট পরীক্ষা করা হচ্ছে...")
     p = printers.get_printer(name)
     if not p:
-        raise PHError(f"Printer '{name}' was not found.", "Plug the printer in again so it can be reinstalled.")
+        raise PHError(f"প্রিন্টার '{name}' পাওয়া যায়নি।", "প্রিন্টারটি আবার USB তে লাগান, যাতে আবার ইনস্টল করা যায়।")
     if not port_connected(p):
         act = [x["port"] for x in printers.usb_ports() if x["active"]]
         if not act:
-            raise PHError(f"'{name}' is not connected.",
-                          "Check the USB cable and turn the printer on, then click Retry.")
+            raise PHError(f"'{name}' সংযুক্ত নেই।",
+                          "USB তার দেখুন ও প্রিন্টার চালু করুন, তারপর 'আবার চেষ্টা' চাপুন।")
         new = printers.best_port(name) or act[-1]
         ps(f"Set-Printer -Name {q(name)} -PortName {q(new)}", 60)
         log.info("Port of %s changed to %s", name, new)
     time.sleep(2)
     p = printers.get_printer(name)
     if p and is_offline(p):
-        raise PHError(f"'{name}' is still offline.",
-                      "Turn the printer off and on, reconnect the USB cable, then click Retry.")
+        raise PHError(f"'{name}' এখনও অফলাইন।",
+                      "প্রিন্টার বন্ধ করে আবার চালু করুন, USB তার খুলে আবার লাগান, তারপর 'আবার চেষ্টা' চাপুন।")
     log.info("Printer fixed: %s", name)

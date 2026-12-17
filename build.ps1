@@ -1,14 +1,36 @@
-# Builds dist\PrinterHelper-Setup.exe. With -Publish: uploads it as the only GitHub release (old ones removed).
+# Builds ONE dist\PrinterHelper-Setup.exe containing 64-bit and 32-bit builds (installer picks the right one).
+# With -Publish: uploads it as the only GitHub release (old ones removed).
 param([switch]$Publish)
 Set-Location $PSScriptRoot
 $ver = (Select-String -Path ph\__init__.py -Pattern '__version__\s*=\s*"([^"]+)"').Matches[0].Groups[1].Value
 Write-Host "Building Printer Helper $ver"
 
-python -m pip install -q -r requirements.txt pyinstaller
-if ($LASTEXITCODE) { throw "pip install failed" }
+function Get-Py($tag) {
+    $exe = & py "-$tag" -c "import sys; print(sys.executable)" 2>$null
+    if ($LASTEXITCODE -eq 0 -and $exe) { return $exe.Trim() }
+    return $null
+}
+
+function Build-Arch($arch, $tag, $wingetArch) {
+    $py = Get-Py $tag
+    if (!$py) {
+        Write-Host "Installing Python $tag ..."
+        winget install -e --id Python.Python.3.12 --architecture $wingetArch --silent --accept-package-agreements --accept-source-agreements
+        $py = Get-Py $tag
+        if (!$py) { throw "Python $tag not found. Install: winget install Python.Python.3.12 --architecture $wingetArch" }
+    }
+    $venv = ".venv-$arch"
+    if (!(Test-Path "$venv\Scripts\python.exe")) { & $py -m venv $venv }
+    $vpy = "$venv\Scripts\python.exe"
+    & $vpy -m pip install -q -r requirements.txt pyinstaller
+    if ($LASTEXITCODE) { throw "pip install failed ($arch)" }
+    & $vpy -m PyInstaller PrinterHelper.spec --noconfirm --clean --distpath "dist\$arch" --workpath "build\$arch"
+    if ($LASTEXITCODE) { throw "PyInstaller failed ($arch)" }
+}
+
 if (!(Test-Path assets\printer.ico)) { python tools\make_icon.py }
-python -m PyInstaller PrinterHelper.spec --noconfirm --clean
-if ($LASTEXITCODE) { throw "PyInstaller failed" }
+Build-Arch "x64" "3.12-64" "x64"
+Build-Arch "x86" "3.12-32" "x86"
 
 $iscc = @("${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe", "$env:ProgramFiles\Inno Setup 6\ISCC.exe",
           "$env:LOCALAPPDATA\Programs\Inno Setup 6\ISCC.exe") | Where-Object { Test-Path $_ } | Select-Object -First 1

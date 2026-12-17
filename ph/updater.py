@@ -27,7 +27,7 @@ def latest():
         j = r.json()
     except requests.RequestException as e:
         log.warning("Update check failed: %s", e)
-        raise PHError("Could not check for updates.", "Check the internet connection and click Retry.")
+        raise PHError("আপডেট চেক করা যায়নি।", "ইন্টারনেট সংযোগ দেখে 'আবার চেষ্টা' চাপুন।")
     asset = next((a for a in j.get("assets", []) if a["name"].lower() == SETUP_ASSET.lower()), None)
     if not asset:
         return None
@@ -49,7 +49,7 @@ def download(rel):
                     f.write(chunk)
     except (requests.RequestException, OSError) as e:
         log.error("Update download failed: %s", e)
-        raise PHError("The update could not be downloaded.", "Check the internet connection and click Retry.")
+        raise PHError("আপডেট ডাউনলোড হয়নি।", "ইন্টারনেট সংযোগ দেখে 'আবার চেষ্টা' চাপুন।")
     return path
 
 

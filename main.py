@@ -13,7 +13,7 @@ def main():
         system.unregister_task()
         return
     if system.instance_exists():
-        system.message("Printer Helper is already running.\nLook for the printer icon in the system tray.")
+        system.message("Printer Helper আগে থেকেই চালু আছে।\nটাস্কবারের ডান পাশে (সিস্টেম ট্রে) প্রিন্টার আইকনটি দেখুন।")
         return
     if config.FROZEN and not system.is_admin() and "--from-task" not in args and "--elevated" not in args:
         # Start through the startup task (runs with highest privileges, no UAC prompt).
@@ -30,7 +30,7 @@ def main():
         App().start()
     except Exception as e:
         config.log.exception("Fatal error")
-        system.message(f"Printer Helper stopped because of an error:\n{e}\n\nLog: {config.LOG_FILE}")
+        system.message(f"একটি সমস্যার কারণে Printer Helper বন্ধ হয়ে গেছে:\n{e}\n\nলগ ফাইল: {config.LOG_FILE}")
 
 
 if __name__ == "__main__":

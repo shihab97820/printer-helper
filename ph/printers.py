@@ -39,7 +39,7 @@ def set_default(name):
         win32print.SetDefaultPrinter(name)
     except Exception as e:
         log.error("Set default printer failed: %s", e)
-        raise PHError(f"Could not set '{name}' as the default printer.", "Click Retry.")
+        raise PHError(f"'{name}' ডিফল্ট প্রিন্টার করা যায়নি।", "'আবার চেষ্টা' চাপুন।")
     log.info("Default printer set: %s", name)
 
 
@@ -136,16 +136,60 @@ def ensure_printer(dev, driver_name):
         name = f"{dev.model} ({driver_name})"
     rc, out = ps(f"Add-Printer -Name {q(name)} -DriverName {q(driver_name)} -PortName {q(port or 'USB001')}", 120)
     if rc != 0:
-        raise PHError(f"Could not add the printer '{name}'.",
-                      "Check the USB cable and that the printer is on, then click Retry.")
+        raise PHError(f"প্রিন্টার '{name}' যোগ করা যায়নি।",
+                      "USB তার ঠিকমতো লাগানো ও প্রিন্টার চালু আছে কিনা দেখে 'আবার চেষ্টা' চাপুন।")
     log.info("Printer added: %s on %s", name, port or "USB001")
     return name
 
 
+COPY_RE = re.compile(r"\s*\((copy|কপি)\s*\d+\)\s*$", re.I)
+
+
+def cleanup_candidates():
+    """[(printer, reason, checked)]: duplicate copies and disconnected USB printers; the real one is kept."""
+    act = {x["port"] for x in usb_ports() if x["active"]}
+    local = [p for p in list_printers() if not p["name"].startswith("\\\\")]
+    out = []
+    groups = {}
+    for p in local:
+        if p["port"].upper().startswith("USB") or COPY_RE.search(p["name"]):
+            groups.setdefault(p["driver"].lower(), []).append(p)
+    for group in groups.values():
+        group.sort(key=lambda p: (p["port"] not in act, bool(COPY_RE.search(p["name"])), len(p["name"])))
+        keep = group[0]
+        for p in group[1:]:
+            reason = "ডুপ্লিকেট কপি" if COPY_RE.search(p["name"]) else "একই প্রিন্টারের পুরনো, সংযুক্ত নেই"
+            out.append((p, reason, True))
+        if keep["port"].upper().startswith("USB") and keep["port"] not in act:
+            out.append((keep, "এখন সংযুক্ত নেই (হয়তো শুধু খুলে রাখা)", False))
+    return out
+
+
+def remove_printers(names):
+    """Remove printers; returns {old_name: new_name} for kept copies renamed to the plain name."""
+    failed, renamed = [], {}
+    for n in names:
+        rc, out = ps(f"Remove-Printer -Name {q(n)}", 60)
+        if rc != 0:
+            failed.append(n)
+        log.info("Remove printer %s: rc=%s", n, rc)
+    names_now = {p["name"] for p in list_printers()}
+    for p in list_printers():
+        base = COPY_RE.sub("", p["name"])
+        if base != p["name"] and base not in names_now:
+            if ps(f"Rename-Printer -Name {q(p['name'])} -NewName {q(base)}", 60)[0] == 0:
+                names_now.add(base)
+                renamed[p["name"]] = base
+    if failed:
+        raise PHError(f"{len(failed)}টি প্রিন্টার মোছা যায়নি: {', '.join(failed)}",
+                      "'Fix Printer' চাপুন, তারপর আবার 'Clean Up Printers' চেষ্টা করুন।")
+    return renamed
+
+
 def print_test_page(name):
     if not name:
-        raise PHError("No printer selected.", "Install a printer or choose one in the tray menu, then try again.")
+        raise PHError("কোনো প্রিন্টার বাছাই করা নেই।", "একটি প্রিন্টার ইনস্টল করুন বা ট্রে মেনু থেকে বেছে নিন।")
     rc, out = run(["rundll32.exe", "printui.dll,PrintUIEntry", "/k", "/n", name], 60)
     if rc != 0:
-        raise PHError(f"Test page could not be sent to '{name}'.", "Click 'Fix Printer' in the tray menu, then Retry.")
+        raise PHError(f"'{name}' এ টেস্ট পেজ পাঠানো যায়নি।", "ট্রে মেনু থেকে 'Fix Printer' চাপুন, তারপর 'আবার চেষ্টা'।")
     log.info("Test page sent to %s", name)
