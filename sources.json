@@ -1,0 +1,5 @@
+{
+  "_help": "Optional manufacturer driver sources. 'models': direct download link (.exe/.zip/.cab) per printer model, e.g. \"Canon LBP6030/6040/6018L\": \"https://...\". 'vendor_pages': support page per brand that lists driver links; {model} is replaced with the model name.",
+  "models": {},
+  "vendor_pages": {}
+}
